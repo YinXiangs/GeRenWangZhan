@@ -1,30 +1,66 @@
-import {readFileSync,writeFileSync} from 'node:fs';
-let app=readFileSync('public/app.js','utf8');
-const start=app.indexOf('async function api('),end=app.indexOf('function modal(',start);
-app=app.slice(0,start)+readFileSync('backend/cloud-api.js','utf8')+'\n'+app.slice(end);
-app=app.replace("if(location.pathname.startsWith('/post/'))history.pushState({},'', '/');","if(new URLSearchParams(location.search).has('post')){const url=new URL(location.href);url.searchParams.delete('post');history.pushState({},'',url)}");
-app=app.replace("if(push)history.pushState({},'', '/post/'+p.id);","if(push){const url=new URL(location.href);url.searchParams.set('post',p.id);history.pushState({},'',url)}");
-app=app.replace("location.origin+'/post/'+p.id","(()=>{const url=new URL(location.href);url.searchParams.set('post',p.id);return url.href})()");
-app=app.replaceAll("location.pathname.startsWith('/post/')","new URLSearchParams(location.search).has('post')").replaceAll("location.pathname.split('/')[2]","new URLSearchParams(location.search).get('post')");
-app=app.replaceAll('href="/?','href="./?');
-app=app.replace('placeholder="输入管理邮箱"','value="yin2164933041@outlook.com" placeholder="输入管理邮箱"');
-app=readFileSync('backend/timeline.js','utf8')+'\n'+readFileSync('backend/article-format.js','utf8')+'\n'+app;
-app=app.replaceAll('${escape(p.body)}</div>','${articleMarkup(p.body)}</div>');
-app=app.replaceAll('${escape(form.elements.body.value)}</div>','${articleMarkup(form.elements.body.value)}</div>');
-app=app.replace("${admin?'<button class=\"primary\" id=\"edit\">","${admin&&!p.repositoryPublished?'<button class=\"primary\" id=\"edit\">");
-app=app.replace("if(admin){$('#edit')","if(admin&&!p.repositoryPublished){$('#edit')");
-const boot=app.lastIndexOf('(async()=>{try{admin=');
-if(boot<0)throw Error('Startup block missing');
-app=app.slice(0,boot)+`(async()=>{
- let shown=false;
- try{const r=await fetch('./posts.json?v=public-20261102-5',{cache:'no-store'});if(!r.ok)throw Error('公开文章加载失败');posts=await r.json();render();shown=true;const id=new URLSearchParams(location.search).get('post');if(id)openPost(id,false)}catch(e){toast(e.message)}
- try{admin=(await api('session')).admin;await refresh();if(!shown){const id=new URLSearchParams(location.search).get('post');if(id)openPost(id,false)}}catch(e){if(!shown)$('#grid').innerHTML='<div class="empty">暂时无法加载，请刷新重试。</div>'}
-})();`;
-writeFileSync('static-site/app.js',app);
-writeFileSync('static-site/index.html',readFileSync('public/index.html','utf8').replaceAll('href="/','href="./').replaceAll('src="/','src="./').replace('src="./app.js"','src="./app.js?v=cloud-20261120-timeline-space"').replace('href="./journal-dark.css"','href="./journal-dark.css?v=timeline-wide-20261120"').replace('</head>','<style>.article-body{white-space:normal}.article-body p{white-space:pre-wrap;overflow-wrap:anywhere}.article-body a{color:#9fcee8;text-decoration:underline}.article-table-wrap{overflow-x:auto;margin:24px 0}.article-table-wrap table{border-collapse:collapse;width:100%;min-width:560px;font:14px/1.8 sans-serif}.article-table-wrap th,.article-table-wrap td{padding:12px 14px;border:1px solid #60758a66;text-align:left;vertical-align:top}.article-table-wrap th{background:#719bb322}.article-body h3,.article-body h4{margin-top:32px}</style></head>'));
-const posts=JSON.parse(readFileSync('static-site/posts.json','utf8'));
-const quote=s=>"'"+String(s).replaceAll("'","''")+"'";
-const sql=`begin;\ncreate or replace function public.can_edit_journal() returns boolean language sql stable security invoker set search_path='' as $$ select private.is_site_admin(); $$;\nrevoke all on function public.can_edit_journal() from public;\ngrant execute on function public.can_edit_journal() to anon, authenticated;\n`+posts.map(p=>`insert into public.journal_posts(id,title,category,body,images,status,date) values(${[p.id,p.title,p.category,p.body,JSON.stringify(p.images),p.status,p.date].map(quote).join(',')}) on conflict(id) do nothing;`).join('\n')+'\ncommit;';
-writeFileSync('../../outputs/YinXiangs-cloud-content.sql',sql);
-console.log('Cloud site built; SQL includes '+posts.length+' existing posts');
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import {resolve,dirname,join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
 
+const projectRoot=dirname(fileURLToPath(import.meta.url));
+
+export function replaceAPI(app,replacement){
+ const start=app.indexOf('async function api('),end=app.indexOf('function mediaKind(',start);
+ if(start<0||end<0)throw Error('Cannot find frontend API boundary');
+ return app.slice(0,start)+replacement+'\n'+app.slice(end);
+}
+
+export function siteHTML(root,output,app,{readOnly=false}={}){
+ mkdirSync(output,{recursive:true});
+ let html=readFileSync(join(root,'public/index.html'),'utf8').replaceAll('href="/','href="./').replaceAll('src="/','src="./');
+ // Styles and cache keys always follow the shared frontend source.
+ for(const file of ['style.css','journal.css','journal-dark.css','timeline.css']){
+  const css=readFileSync(join(root,'public',file),'utf8').replaceAll("url('/","url('./").replaceAll('url("/','url("./');
+  writeFileSync(join(output,file),css);
+  const hash=createHash('sha256').update(css).digest('hex').slice(0,12);
+  html=html.replace('href="./'+file+'"','href="./'+file+'?v='+hash+'"');
+ }
+ const hash=createHash('sha256').update(app).digest('hex').slice(0,12);
+ html=html.replace('src="./app.js"','src="./app.js?v='+hash+'"');
+ if(readOnly)html=html.replace('id="account"','id="account" hidden');
+ writeFileSync(join(output,'app.js'),app);
+ writeFileSync(join(output,'index.html'),html);
+ writeFileSync(join(output,'.nojekyll'),'');
+}
+
+export function buildCloud({root=projectRoot,output=join(root,'static-site'),contentSQL}={}){
+ let app=replaceAPI(readFileSync(join(root,'public/app.js'),'utf8'),readFileSync(join(root,'backend/cloud-api.js'),'utf8'));
+ app=app.replaceAll('href="/?','href="./?');
+ app=app.replace('placeholder="输入管理邮箱"','value="yin2164933041@outlook.com" placeholder="输入管理邮箱"');
+ const boot=app.indexOf('// APP_BOOTSTRAP');
+ if(boot<0)throw Error('Startup marker missing');
+ app=app.slice(0,boot)+`// APP_BOOTSTRAP
+(async()=>{
+ let shown=false;
+ try{const r=await fetch('./posts.json',{cache:'no-store'});if(!r.ok)throw Error('公开文章加载失败');posts=await r.json();render();shown=true;const id=currentPostId();if(id)openPost(id,false)}catch{}
+ try{
+  admin=(await api('session')).admin;await refresh();
+  const id=currentPostId();if(id&&!dirty)openPost(id,false);
+ }catch(e){if(!shown){$('#grid').innerHTML='<div class="empty">暂时无法加载，请刷新重试。</div>';toast(e.message)}}
+})();\n`;
+ siteHTML(root,output,app);
+ // Content migration is deliberately opt-in. A normal build never rewrites
+ // snapshots, migrates records, or writes outside the selected output folder.
+ if(contentSQL){
+  const posts=JSON.parse(readFileSync(join(root,'static-site/posts.json'),'utf8'));
+  const quote=s=>"'"+String(s).replaceAll("'","''")+"'";
+  const sql='begin;\n'+posts.map(p=>{
+   const category=p.category==='timeline'?'life':p.category==='travel'?'photo':p.category;
+   const body=p.category==='timeline'?'[view:timeline]\n'+p.body:p.category==='travel'?'[album:travel]\n'+p.body:p.body;
+   return `insert into public.journal_posts(id,title,category,body,images,status,date) values(${[p.id,p.title,category,body,JSON.stringify(p.images),p.status,p.date].map(quote).join(',')}) on conflict(id) do nothing;`;
+  }).join('\n')+'\ncommit;\n';
+  mkdirSync(dirname(resolve(contentSQL)),{recursive:true});writeFileSync(resolve(contentSQL),sql);
+ }
+ return {output,mode:'cloud'};
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+ const option=name=>process.argv.find(arg=>arg.startsWith('--'+name+'='))?.slice(name.length+3);
+ console.log(JSON.stringify(buildCloud({output:option('output')?resolve(option('output')):undefined,contentSQL:option('content-sql')})));
+}

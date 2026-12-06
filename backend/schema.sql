@@ -24,25 +24,38 @@ create table if not exists public.journal_posts (
  date timestamptz not null default now()
 );
 alter table public.journal_posts enable row level security;
+drop policy if exists "public reads published posts" on public.journal_posts;
 create policy "public reads published posts" on public.journal_posts for select to anon,authenticated
 using(status='published' or private.is_site_admin());
+drop policy if exists "owner creates posts" on public.journal_posts;
 create policy "owner creates posts" on public.journal_posts for insert to authenticated with check(private.is_site_admin());
+drop policy if exists "owner updates posts" on public.journal_posts;
 create policy "owner updates posts" on public.journal_posts for update to authenticated using(private.is_site_admin()) with check(private.is_site_admin());
+drop policy if exists "owner deletes posts" on public.journal_posts;
 create policy "owner deletes posts" on public.journal_posts for delete to authenticated using(private.is_site_admin());
 grant select on public.journal_posts to anon,authenticated;
 grant insert,update,delete on public.journal_posts to authenticated;
 -- Private storage: draft attachments are not anonymously readable.
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
-values('journal-media','journal-media',false,8388608,array['image/jpeg','image/png','image/webp'])
-on conflict(id) do nothing;
+values('journal-media','journal-media',false,52428800,array['image/jpeg','image/png','image/webp','video/mp4','video/webm'])
+on conflict(id) do update set file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
+drop policy if exists "owner manages media" on storage.objects;
 create policy "owner manages media" on storage.objects for all to authenticated
 using(bucket_id='journal-media' and private.is_site_admin())
 with check(bucket_id='journal-media' and private.is_site_admin());
+drop policy if exists "public reads published attachments" on storage.objects;
 create policy "public reads published attachments" on storage.objects for select to anon,authenticated
 using(bucket_id='journal-media' and exists(
  select 1 from public.journal_posts p
  where p.status='published' and p.images ? storage.objects.name
 ));
 
+create or replace function public.can_edit_journal() returns boolean
+language sql stable security invoker set search_path=''
+as $$ select private.is_site_admin(); $$;
+revoke all on function public.can_edit_journal() from public;
+grant execute on function public.can_edit_journal() to anon, authenticated;
+
 commit;
+
 
