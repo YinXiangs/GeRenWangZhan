@@ -70,3 +70,7 @@ body[data-view=timeline] #grid{gap:64px;padding:24px 0 40px;min-height:0}
 .timeline-card>div:not(.timeline-placeholder){padding:12px}.timeline-card h3{font-size:15px;line-height:1.5}.timeline-card p{font-size:12px;-webkit-line-clamp:3}.timeline-card span{font-size:10px}
 .timeline-stop>.outline{position:relative;top:auto!important;left:auto;grid-row:2;align-self:start;font-size:11px;margin-top:12px}.day-even>.outline{grid-column:1}.day-odd>.outline{grid-column:3}
 }
+
+/* Keep portrait photographs square at every gallery breakpoint. */
+body[data-view=gallery] .card.portrait .photo-frame{height:auto}
+body[data-view=gallery] .card.portrait .photo-frame img{display:block;width:100%;height:auto;min-height:0;aspect-ratio:1/1;object-fit:cover}

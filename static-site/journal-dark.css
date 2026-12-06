@@ -71,3 +71,7 @@ body[data-view=timeline] #grid{gap:64px;padding:24px 0 40px;min-height:0}
 .timeline-stop>.outline{position:relative;top:auto!important;left:auto;grid-row:2;align-self:start;font-size:11px;margin-top:12px}.day-even>.outline{grid-column:1}.day-odd>.outline{grid-column:3}
 }
 
+
+/* Keep portrait photographs square at every gallery breakpoint. */
+body[data-view=gallery] .card.portrait .photo-frame{height:auto}
+body[data-view=gallery] .card.portrait .photo-frame img{display:block;width:100%;height:auto;min-height:0;aspect-ratio:1/1;object-fit:cover}
