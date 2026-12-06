@@ -9,51 +9,67 @@ function toast(s){$('#toast').textContent=s;$('#toast').style.display='block';se
 const cloudURL='https://ceuvupbyuufjpilltimi.supabase.co';
 const cloudKey='sb_publishable_C7AZf3Ec9xqDNk3lfA4MUw_DlezGj7a';
 const sessionKey='yinxiangs-cloud-session';
-let cloudSession=null,refreshing=null;
+let cloudSession=null,refreshing=null,cloudAdmin=false;
 try{cloudSession=JSON.parse(sessionStorage.getItem(sessionKey)||'null')}catch{}
 // Keep the database's historical `images` field as an ordered attachment list.
 // Resolve signed URLs only for display; always write storage keys back on save.
 const imageKeys=new Map();
-function saveSession(value){cloudSession=value;if(value)sessionStorage.setItem(sessionKey,JSON.stringify(value));else sessionStorage.removeItem(sessionKey)}
-async function requestCloud(path,method='GET',body,extra={}){
- const headers={apikey:cloudKey,...extra};if(cloudSession?.access_token)headers.Authorization='Bearer '+cloudSession.access_token;
+function saveSession(value){cloudSession=value;if(value)sessionStorage.setItem(sessionKey,JSON.stringify(value));else{cloudAdmin=false;sessionStorage.removeItem(sessionKey)}}
+function clearCloudSession(){saveSession(null);if(typeof admin!=='undefined')admin=false}
+async function requestCloud(path,method='GET',body,extra={}, {anonymous=false}={}){
+ const headers={apikey:cloudKey,...extra};if(!anonymous&&cloudSession?.access_token)headers.Authorization='Bearer '+cloudSession.access_token;
  if(body!==undefined&&!(body instanceof Blob)){headers['Content-Type']='application/json';body=JSON.stringify(body)}
  const r=await fetch(cloudURL+path,{method,headers,body,signal:AbortSignal.timeout(body instanceof Blob?180000:20000)});const text=await r.text();let data;try{data=JSON.parse(text)}catch{data=text}
  if(!r.ok){const error=Error(data?.msg||data?.message||data?.error_description||data?.error||'云端操作失败，请稍后重试');error.status=r.status;throw error}return data;
 }
 async function ensureSession(){
  if(!cloudSession||cloudSession.expires_at>Date.now()/1000+60)return;
- if(!refreshing)refreshing=requestCloud('/auth/v1/token?grant_type=refresh_token','POST',{refresh_token:cloudSession.refresh_token}).then(saveSession).catch(e=>{saveSession(null);throw e}).finally(()=>refreshing=null);
+ if(!refreshing)refreshing=requestCloud('/auth/v1/token?grant_type=refresh_token','POST',{refresh_token:cloudSession.refresh_token},{},{anonymous:true}).then(saveSession).catch(e=>{clearCloudSession();throw e}).finally(()=>refreshing=null);
  await refreshing;
 }
 function validMediaKey(path){return /^(?:\.\/media\/[a-f0-9]{32,40}|uploads\/[a-f0-9-]+)\.(jpg|png|webp|mp4|webm)$/.test(path)}
-async function displayImage(path){
+async function displayImage(path,{anonymous=false}={}){
  if(!validMediaKey(path))throw Error('附件路径无效');
  if(path.startsWith('./media/'))return path;
- const result=await requestCloud('/storage/v1/object/sign/journal-media/'+path,'POST',{expiresIn:3600});
+ const result=await requestCloud('/storage/v1/object/sign/journal-media/'+path,'POST',{expiresIn:3600},{},{anonymous});
  const url=cloudURL+'/storage/v1'+result.signedURL;imageKeys.set(url,path);return url;
 }
 async function api(path,method='GET',value){
- try{await ensureSession()}catch(e){if(path!=='session')throw e}
- if(path==='session')return {admin:cloudSession?await requestCloud('/rest/v1/rpc/can_edit_journal','POST',{}):false};
- if(path==='login'){
-  const session=await requestCloud('/auth/v1/token?grant_type=password','POST',value);saveSession(session);
-  try{if(!await requestCloud('/rest/v1/rpc/can_edit_journal','POST',{}))throw Error('这个账号没有编辑权限')}catch(e){saveSession(null);throw e}return {admin:true};
+ if(path==='session'){
+  try{await ensureSession();cloudAdmin=cloudSession?!!await requestCloud('/rest/v1/rpc/can_edit_journal','POST',{}):false}
+  catch{clearCloudSession();cloudAdmin=false}
+  return {admin:cloudAdmin};
  }
- if(path==='logout'){try{await requestCloud('/auth/v1/logout','POST')}catch{}finally{saveSession(null)}return {ok:true}}
+ if(path==='login'){
+  const session=await requestCloud('/auth/v1/token?grant_type=password','POST',value,{},{anonymous:true});saveSession(session);
+  try{if(!await requestCloud('/rest/v1/rpc/can_edit_journal','POST',{}))throw Error('这个账号没有编辑权限');cloudAdmin=true}catch(e){clearCloudSession();throw e}return {admin:true};
+ }
+ if(path==='logout'){try{await requestCloud('/auth/v1/logout','POST')}catch{}finally{clearCloudSession()}return {ok:true}}
  if(path==='posts'&&method==='GET'){
-  let rows;
-  try{rows=await requestCloud('/rest/v1/journal_posts?select=*&order=date.desc')}catch(e){
-   if(cloudSession||!(e instanceof TypeError||e.name==='TimeoutError'))throw e;
-   const cached=await fetch('./posts.json',{cache:'no-store'});if(!cached.ok)throw e;
-   toast('云端暂时无法连接，正在显示原有相册。登录上传需要网络恢复。');return cached.json();
+  // Viewing published records never depends on a saved login or its refresh.
+  // Only an account verified for editing may request the private draft view.
+  let privateView=cloudAdmin&&!!cloudSession,rows;
+  if(privateView)try{await ensureSession()}catch{privateView=false}
+  const readRows=()=>requestCloud('/rest/v1/journal_posts?select=*&order=date.desc'+(privateView?'':'&status=eq.published'),'GET',undefined,{},{anonymous:!privateView});
+  try{rows=await readRows()}catch(e){
+   if(privateView&&[401,403].includes(e.status)){
+    clearCloudSession();privateView=false;
+    try{rows=await readRows()}catch{}
+   }
+   if(!rows){
+    const cached=await fetch('./posts.json',{cache:'no-store'});if(!cached.ok)throw e;
+    rows=(await cached.json()).filter(p=>p.status==='published');privateView=false;
+    toast('云端暂时无法连接，正在显示公开内容快照。登录仅用于编辑。');
+   }
   }
-  try{const r=await fetch('./repository-posts.json',{cache:'no-store'});if(r.ok){const extra=await r.json();const ids=new Set(rows.map(p=>p.id));rows.push(...extra.filter(p=>!ids.has(p.id)));rows.sort((a,b)=>new Date(b.date)-new Date(a.date))}}catch{}
+  if(!Array.isArray(rows))throw Error('内容格式无效，请稍后重试');
+  if(!privateView)rows=rows.filter(p=>p.status==='published');
+  try{const r=await fetch('./repository-posts.json',{cache:'no-store'});if(r.ok){const extra=await r.json();const ids=new Set(rows.map(p=>p.id));rows.push(...extra.filter(p=>p.status==='published'&&!ids.has(p.id)));rows.sort((a,b)=>new Date(b.date)-new Date(a.date))}}catch{}
   rows=rows.map(p=>p.category==='photo'&&p.body.startsWith('[album:travel]\n')?{...p,category:'travel',body:p.body.slice(15)}:p);
   rows=rows.map(p=>p.category==='life'&&p.body.startsWith('[view:timeline]\n')?{...p,category:'timeline',body:p.body.slice(16)}:p);
   let failed=false;
   const resolved=await Promise.all(rows.map(async p=>({...p,images:await Promise.all(p.images.map(async path=>{
-   try{return await displayImage(path)}catch{
+   try{return await displayImage(path,{anonymous:!privateView})}catch{
     failed=true;
     // Preserve both the original storage key and file extension when signing fails.
     // A later save must never replace a video with an image placeholder.
@@ -63,6 +79,9 @@ async function api(path,method='GET',value){
   if(failed)toast('部分附件暂时无法加载，文字仍可阅读，请稍后刷新重试。');
   return resolved;
  }
+ // Authentication failures never cause edits or uploads to be retried as a guest.
+ if(!cloudSession||!cloudAdmin)throw Error('请先登录管理后再编辑');
+ await ensureSession();
  if(path==='posts'&&method==='POST'){
   const id=value.id||crypto.randomUUID();const row={id,title:String(value.title||'').trim(),category:value.category,body:String(value.body||''),status:value.status,date:value.date||posts.find(p=>p.id===id)?.date||new Date().toISOString(),images:(value.images||[]).map(url=>imageKeys.get(url)||url)};
   if(!row.title||row.title.length>200||row.body.length>100000||!['draft','published'].includes(row.status)||!Number.isFinite(Date.parse(row.date))||row.images.length>30||row.images.some(key=>typeof key!=='string'||!validMediaKey(key)))throw Error('请检查标题、日期和附件（最多30项）');
@@ -247,10 +266,15 @@ $('#new').onclick=()=>editor();
 window.onpopstate=()=>{const id=currentPostId();if(id)openPost(id,false);else{if(dirty&&!confirm('还有未保存的修改，确定离开吗？')){history.forward();return}dirty=false;pauseMedia();$('#dialog').close();returnFocus?.focus?.()}};
 // APP_BOOTSTRAP
 (async()=>{
- let shown=false;
- try{const r=await fetch('./posts.json',{cache:'no-store'});if(!r.ok)throw Error('公开文章加载失败');posts=await r.json();render();shown=true;const id=currentPostId();if(id)openPost(id,false)}catch{}
+ let shown=false,liveShown=false;
+ const show=()=>{render();shown=true;const id=currentPostId();if(id&&!dirty&&!($('#dialog')?.open&&$('#editor')))openPost(id,false)};
+ // Start both public sources before checking editing permissions. A stalled or
+ // expired administrator session must never hide the public journal.
+ const snapshot=(async()=>{try{const r=await fetch('./posts.json',{cache:'no-store'});if(!r.ok)throw Error('公开文章加载失败');const rows=await r.json();if(!liveShown){posts=rows.filter(p=>p.status==='published');show()}}catch{}})();
+ try{await refresh();liveShown=true;shown=true;const id=currentPostId();if(id&&!dirty&&!($('#dialog')?.open&&$('#editor')))openPost(id,false)}
+ catch(e){await snapshot;if(!shown){$('#grid').innerHTML='<div class="empty">暂时无法加载公开内容，请刷新重试。</div>';toast(e.message)}}
  try{
-  admin=(await api('session')).admin;await refresh();
-  const id=currentPostId();if(id&&!dirty)openPost(id,false);
- }catch(e){if(!shown){$('#grid').innerHTML='<div class="empty">暂时无法加载，请刷新重试。</div>';toast(e.message)}}
+  admin=(await api('session')).admin;
+  if(admin){await refresh();const id=currentPostId();if(id&&!dirty&&!($('#dialog')?.open&&$('#editor')))openPost(id,false)}else if(shown)render();
+ }catch{admin=false;if(shown)render()}
 })();

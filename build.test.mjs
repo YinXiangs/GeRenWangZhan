@@ -50,3 +50,25 @@ test('static export includes published video attachments in order and excludes d
   assert.doesNotThrow(()=>new vm.Script(readFileSync(join(output,'app.js'),'utf8')));
  }finally{rmSync(root,{recursive:true,force:true})}
 });
+
+test('cloud bootstrap displays live published records before a stalled or failing permission check',async()=>{
+ const root=fixture();try{
+  const output=join(root,'static-site');buildCloud({root,output});
+  const app=readFileSync(join(output,'app.js'),'utf8'),startup=app.slice(app.lastIndexOf('// APP_BOOTSTRAP'));
+  let failSession,sessionStarted;
+  const sessionReady=new Promise(resolve=>sessionStarted=resolve),blockedSession=new Promise((_,reject)=>failSession=reject);
+  const live={id:'public-live',status:'published'},rendered=[];
+  const grid={innerHTML:''},dialog={open:false};
+  const context={posts:[],admin:false,dirty:false,fetch:async()=>({ok:true,json:async()=>[{id:'snapshot-draft',status:'draft'}]}),
+   render:()=>rendered.push(Array.from(context.posts,p=>p.id)),currentPostId:()=>null,openPost:()=>assert.fail('No shared post was requested'),toast:()=>{},
+   $:selector=>selector==='#grid'?grid:selector==='#dialog'?dialog:null,
+   refresh:async()=>{context.posts=[live];context.render()},
+   api:async path=>{assert.equal(path,'session');sessionStarted();return blockedSession}
+  };
+  const completed=vm.runInNewContext(startup,context);await sessionReady;
+  assert.ok(rendered.some(ids=>ids.includes('public-live')),'public data is visible before authentication resolves');
+  assert.ok(rendered.every(ids=>!ids.includes('snapshot-draft')),'bootstrap snapshots cannot expose draft rows');
+  failSession(Error('Permission RPC unavailable'));await completed;
+  assert.equal(context.admin,false);assert.equal(context.posts[0].id,'public-live');assert.equal(grid.innerHTML,'');
+ }finally{rmSync(root,{recursive:true,force:true})}
+});

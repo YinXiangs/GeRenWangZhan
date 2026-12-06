@@ -37,12 +37,17 @@ export function buildCloud({root=projectRoot,output=join(root,'static-site'),con
  if(boot<0)throw Error('Startup marker missing');
  app=app.slice(0,boot)+`// APP_BOOTSTRAP
 (async()=>{
- let shown=false;
- try{const r=await fetch('./posts.json',{cache:'no-store'});if(!r.ok)throw Error('公开文章加载失败');posts=await r.json();render();shown=true;const id=currentPostId();if(id)openPost(id,false)}catch{}
+ let shown=false,liveShown=false;
+ const show=()=>{render();shown=true;const id=currentPostId();if(id&&!dirty&&!($('#dialog')?.open&&$('#editor')))openPost(id,false)};
+ // Start both public sources before checking editing permissions. A stalled or
+ // expired administrator session must never hide the public journal.
+ const snapshot=(async()=>{try{const r=await fetch('./posts.json',{cache:'no-store'});if(!r.ok)throw Error('公开文章加载失败');const rows=await r.json();if(!liveShown){posts=rows.filter(p=>p.status==='published');show()}}catch{}})();
+ try{await refresh();liveShown=true;shown=true;const id=currentPostId();if(id&&!dirty&&!($('#dialog')?.open&&$('#editor')))openPost(id,false)}
+ catch(e){await snapshot;if(!shown){$('#grid').innerHTML='<div class="empty">暂时无法加载公开内容，请刷新重试。</div>';toast(e.message)}}
  try{
-  admin=(await api('session')).admin;await refresh();
-  const id=currentPostId();if(id&&!dirty)openPost(id,false);
- }catch(e){if(!shown){$('#grid').innerHTML='<div class="empty">暂时无法加载，请刷新重试。</div>';toast(e.message)}}
+  admin=(await api('session')).admin;
+  if(admin){await refresh();const id=currentPostId();if(id&&!dirty&&!($('#dialog')?.open&&$('#editor')))openPost(id,false)}else if(shown)render();
+ }catch{admin=false;if(shown)render()}
 })();\n`;
  siteHTML(root,output,app);
  // Content migration is deliberately opt-in. A normal build never rewrites
