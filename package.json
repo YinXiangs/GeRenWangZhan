@@ -6,9 +6,11 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test",
-    "export": "node export-static.mjs"
+    "export": "node export-static.mjs",
+    "build:cloud": "node build-cloud.mjs"
   },
   "engines": {
     "node": ">=24"
   }
 }
+
