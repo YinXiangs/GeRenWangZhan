@@ -73,5 +73,5 @@ body[data-view=timeline] #grid{gap:64px;padding:24px 0 40px;min-height:0}
 
 
 /* Keep portrait photographs square at every gallery breakpoint. */
-body[data-view=gallery] .card.portrait .photo-frame{height:auto}
-body[data-view=gallery] .card.portrait .photo-frame img{display:block;width:100%;height:auto;min-height:0;aspect-ratio:1/1;object-fit:cover}
+body[data-view=gallery] .card.portrait .photo-frame{height:auto;aspect-ratio:auto}
+body[data-view=gallery] .card.portrait .photo-frame img{position:static;inset:auto;display:block;width:100%;height:auto;min-height:0;aspect-ratio:1/1;object-fit:cover}
