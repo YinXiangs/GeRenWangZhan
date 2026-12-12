@@ -180,11 +180,18 @@ function render(){
  const q=$('#search').value.toLowerCase();let list=posts.filter(p=>(view!=='home'||['life','study','work'].includes(p.category))&&(view!=='writing'||['study','work'].includes(p.category))&&(view!=='moments'||p.category==='life')&&(view!=='gallery'||['portrait','art','photo','travel'].includes(p.category))&&(tab==='all'||p.category===tab)&&(p.title+' '+p.body).toLowerCase().includes(q));
 
  let homeTotal=0,homePages=1,homeFeature=null;
+ // Keep the "致16岁的顾F蓉" essay permanently in the homepage feature slot.
+ // Match the title rather than relying on date order, so newer posts never displace it.
+ const pinnedFeature=posts.find(p=>p.status==='published'&&/^致\\s*16\\s*岁.*顾.*蓉/.test(p.title||''))||null;
+ if(view==='home'&&tab==='all'&&!q&&pinnedFeature)list=list.filter(p=>p.id!==pinnedFeature.id);
  if(view==='home'){
   const key=tab+'|'+q;if(key!==homeKey){homePage=1;homeKey=key}
   const pageSize=4;homeTotal=list.length;homePages=Math.max(1,Math.ceil(homeTotal/pageSize));homePage=Math.min(homePage,homePages);
   list=list.slice((homePage-1)*pageSize,homePage*pageSize);
-  if(tab==='all'&&!q&&homePage===1&&list[0]?.status==='published'){homeFeature=list[0];list=list.slice(1)}
+  if(tab==='all'&&!q&&homePage===1){
+   homeFeature=pinnedFeature|| (list[0]?.status==='published'?list[0]:null);
+   if(!pinnedFeature&&homeFeature)list=list.slice(1);
+  }
  }
  let homePager=$('#home-pagination');if(!homePager){homePager=document.createElement('nav');homePager.id='home-pagination';homePager.setAttribute('aria-label','首页文章翻页');$('#grid').after(homePager)}
  homePager.hidden=view!=='home'||homeTotal===0;
