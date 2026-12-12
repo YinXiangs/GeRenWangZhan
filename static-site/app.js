@@ -182,7 +182,7 @@ function render(){
  let homeTotal=0,homePages=1,homeFeature=null;
  // Keep the "致16岁的顾F蓉" essay permanently in the homepage feature slot.
  // Match the title rather than relying on date order, so newer posts never displace it.
- const pinnedFeature=posts.find(p=>p.status==='published'&&/^致\\s*16\\s*岁.*顾.*蓉/.test(p.title||''))||null;
+ const pinnedFeature=posts.find(p=>p.status==='published'&&(p.title||'').includes('致16')&&(p.title||'').includes('顾')&&(p.title||'').includes('蓉'))||null;
  if(view==='home'&&tab==='all'&&!q&&pinnedFeature)list=list.filter(p=>p.id!==pinnedFeature.id);
  if(view==='home'){
   const key=tab+'|'+q;if(key!==homeKey){homePage=1;homeKey=key}
