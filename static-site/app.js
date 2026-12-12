@@ -65,6 +65,31 @@ async function api(path,method='GET',value){
   if(!Array.isArray(rows))throw Error('内容格式无效，请稍后重试');
   if(!privateView)rows=rows.filter(p=>p.status==='published');
   try{const r=await fetch('./repository-posts.json',{cache:'no-store'});if(r.ok){const extra=await r.json();const ids=new Set(rows.map(p=>p.id));rows.push(...extra.filter(p=>p.status==='published'&&!ids.has(p.id)));rows.sort((a,b)=>new Date(b.date)-new Date(a.date))}}catch{}
+  // Force the Family Comes First entry to use its English-only edition,
+  // including when the live database still contains an older bilingual copy.
+  rows=rows.map(p=>p.id==='life-family-first-20261103'?{...p,title:'Family Comes First',body:`# Family Comes First
+
+I used to think there would always be time.
+
+A missed call could wait until tomorrow. A visit home could wait until next week. There was studying to catch up on and work that never seemed to end. Even during a break, I would reach for my phone. Family was always there, so time with them was easy to postpone.
+
+Gradually, I began to notice how much comfort there was in ordinary things at home.
+
+“Have you eaten?” A bowl of warm soup left on the table. Another reminder not to stay up too late. After hearing the same words so often, we sometimes stop paying attention. Yet after a difficult day, a familiar voice can help us relax.
+
+Our families may not understand every plan we make. They may struggle to find the right words when we are upset. But they remember what we like to eat. They ask whether we have been sleeping well. When we say we are fine, they sometimes ask once more.
+
+For me, “family comes first” is a reminder to look back while moving forward.
+
+I want to learn, improve my work and build a good life. I also want to share my progress with the people I love and feel able to tell them when things are difficult. That means putting my phone away during dinner, listening without rushing and calling sometimes simply to hear how their day went.
+
+Families disagree, too. We lose patience and say things we regret. Being close does not give us permission to hurt one another. Explaining ourselves, apologising and respecting different choices help make home a place where everyone can feel at ease.
+
+We do not have to wait until we earn more money to show that we care.
+
+We can ask how someone is doing today. Wash the dishes. Sit down together for a meal without hurrying away.
+
+We work hard for a better life. I hope that, along the way, we remember the people who make that life worth living.`}:p);
   rows=rows.map(p=>p.category==='photo'&&p.body.startsWith('[album:travel]\n')?{...p,category:'travel',body:p.body.slice(15)}:p);
   rows=rows.map(p=>p.category==='life'&&p.body.startsWith('[view:timeline]\n')?{...p,category:'timeline',body:p.body.slice(16)}:p);
   let failed=false;
